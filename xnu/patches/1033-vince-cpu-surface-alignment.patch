@@ -1,0 +1,82 @@
+Subject: [PATCH] vince: use virtually aligned pages for CPU surface buffers
+
+--- a/iokit/IOKit/IOBufferMemoryDescriptor.h
++++ b/iokit/IOKit/IOBufferMemoryDescriptor.h
+@@ -216,6 +216,10 @@
+ 		IOOptionBits options,
+ 		vm_size_t    capacity,
+ 		vm_offset_t  alignment = 1);
++
++#if defined(VINCE)
++	static OSPtr<IOBufferMemoryDescriptor> withVinceSurfaceCapacity(vm_size_t capacity);
++#endif
+ 
+ /*! @function inTaskWithOptions
+  *   @abstract Creates a memory buffer with memory descriptor for that buffer.
+--- a/iokit/Kernel/IOBufferMemoryDescriptor.cpp
++++ b/iokit/Kernel/IOBufferMemoryDescriptor.cpp
+@@ -71,6 +71,7 @@
+ 	kInternalFlagInit          = 0x00000008,
+ 	kInternalFlagHasPointers   = 0x00000010,
+ 	kInternalFlagGuardPages    = 0x00000020,
++	kInternalFlagVirtualAlignment = 0x00000040,
+ };
+ 
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+@@ -255,7 +256,9 @@
+ 		}
+ 	}
+ 
+-	if (alignment > page_size) {
++	// CPU surfaces need aligned virtual mappings, but their pages may be scattered.
++	const bool physicalAlignment = alignment > page_size && !(_internalFlags & kInternalFlagVirtualAlignment);
++	if (physicalAlignment) {
+ 		options |= kIOMemoryPhysicallyContiguous;
+ 	}
+ 
+@@ -311,7 +314,7 @@
+ 		}
+ 
+ 		mappedOrShared = (mapped || (0 != (kIOMemorySharingTypeMask & options)));
+-		if (contig || highestMask || (alignment > page_size)) {
++		if (contig || highestMask || physicalAlignment) {
+ 			if (_internalFlags & kInternalFlagGuardPages) {
+ 				printf("IOBMD: Unsupported use of guard pages with physical mask or contiguous memory.\n");
+ 				return false;
+@@ -490,6 +493,22 @@
+ 	return initWithPhysicalMask(inTask, options, roundedCapacity, page_size,
+ 	           (mach_vm_address_t)0);
+ }
++
++#if defined(VINCE)
++OSSharedPtr<IOBufferMemoryDescriptor>
++IOBufferMemoryDescriptor::withVinceSurfaceCapacity(vm_size_t capacity)
++{
++	OSSharedPtr<IOBufferMemoryDescriptor> me = OSMakeShared<IOBufferMemoryDescriptor>();
++	if (me) {
++		me->_internalFlags |= kInternalFlagVirtualAlignment;
++		if (!me->initWithPhysicalMask(kernel_task, kIODirectionInOut | kIOMemoryKernelUserShared,
++		    capacity, 16384, 0)) {
++			me.reset();
++		}
++	}
++	return me;
++}
++#endif
+ 
+ OSSharedPtr<IOBufferMemoryDescriptor>
+ IOBufferMemoryDescriptor::inTaskWithOptions(
+--- a/iokit/Kernel/arm/SweetSurface.cpp
++++ b/iokit/Kernel/arm/SweetSurface.cpp
+@@ -1213,6 +1213,11 @@
+ 				    kIODirectionInOut | kIOMemoryKernelUserShared | kIOMemoryPhysicallyContiguous, take,
+ 				    0x0000000FFFFFC000ull);
+ 			}
++#if defined(VINCE)
++			if (mem == NULL && !gpu_low) {
++				mem = IOBufferMemoryDescriptor::withVinceSurfaceCapacity(take);
++			} else
++#endif
+ 			if (mem == NULL) {
+ 				mem = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,
+ 				    kIODirectionInOut | kIOMemoryKernelUserShared, take, SWEET_UPAGE);
