@@ -117,6 +117,13 @@ jobs:
           for f in makedefs/MakeInc.def pexpert/arm/pe_fiq.c osfmk/arm64/sweet_early.c osfmk/arm64/sleh.c iokit/Kernel/arm/SweetCPU.cpp pexpert/arm/pe_serial.c osfmk/arm64/start.s osfmk/arm64/arm_vm_init.c pexpert/pexpert/arm64/SWEET.h; do
             if grep -q VINCE "dxb/xnu/$f"; then echo "ok   $f"; else echo "MISSING vince patch in $f"; missing=1; fi
           done
+          # 1033: CPU surface buffers fall back to virtually aligned pages
+          if grep -q withVinceSurfaceCapacity "dxb/xnu/iokit/Kernel/arm/SweetSurface.cpp" \
+             && grep -q kInternalFlagVirtualAlignment "dxb/xnu/iokit/IOKit/IOBufferMemoryDescriptor.cpp"; then
+            echo "ok   1033 surface alignment"
+          else
+            echo "MISSING 1033 surface alignment"; missing=1
+          fi
           [ -z "${missing:-}" ]
 
       - name: Package build tree for local compiles
